@@ -2,6 +2,8 @@
 
 Created By: Fable 5 (max)
 
+<img width="1915" height="1048" alt="bimasakti" src="https://github.com/user-attachments/assets/b6b92fe6-fab8-4173-836e-517aa8ba73d8" />
+
 Simulasi **multi-galaksi** di dalam terminal — **Bimasakti (Milky Way)** dan
 **Andromeda (M31)** — dibangun dengan [ratatui](https://ratatui.rs),
 **GPU-accelerated** lewat compute shader [wgpu](https://wgpu.rs) dengan
