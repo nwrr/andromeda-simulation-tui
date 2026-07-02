@@ -1,0 +1,31 @@
+[package]
+name = "galaxy-simulation-terminal"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+
+[dependencies]
+ratatui = "0.30"
+wgpu = { version = "30", default-features = false, features = [
+    "std",
+    "parking_lot",
+    "vulkan",
+    "gles",
+    "metal",
+    "dx12",
+    "wgsl",
+] }
+bytemuck = { version = "1.25", features = ["derive"] }
+rayon = "1.12"
+glam = { version = "0.33", features = ["bytemuck"] }
+rand = "0.10"
+rand_distr = "0.6"
+anyhow = "1.0"
+clap = { version = "4.6", features = ["derive"] }
+pollster = "0.4"
+
+[profile.release]
+lto = "thin"
+
+[profile.dev.package."*"]
+opt-level = 2
