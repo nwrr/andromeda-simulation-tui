@@ -15,7 +15,7 @@ use clap::Parser;
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{self, Event};
 
-use app::App;
+use app::{App, GalaxyState};
 use cli::{Cli, DEFAULT_STARS_CPU, DEFAULT_STARS_GPU};
 use render::SimBackend;
 use ui::pixels::Starfield;
@@ -40,23 +40,39 @@ fn main() -> Result<()> {
         })
         .clamp(1_000, 4_000_000);
 
-    let mut model = galaxy::generate(cli.seed, n_stars);
-    let pois = poi::catalog(&model);
-    let stars = std::mem::take(&mut model.stars);
-    let star_count = stars.len() as u32;
-    let (mut backend, fallback_note) = render::create_backend(probe, stars);
+    // Generate semua galaksi di depan: pindah galaksi = upload buffer saja.
+    let start_kind: galaxy::GalaxyKind = cli.galaxy.into();
+    let mut active = 0;
+    let mut galaxies = Vec::new();
+    for (i, spec) in galaxy::all_specs().into_iter().enumerate() {
+        if spec.kind == start_kind {
+            active = i;
+        }
+        let mut model = galaxy::generate(&spec, cli.seed, n_stars);
+        let pois = poi::catalog(&spec, &model);
+        let stars = std::mem::take(&mut model.stars);
+        galaxies.push(GalaxyState {
+            spec,
+            anchors: model.anchors,
+            pois,
+            stars,
+        });
+    }
+
+    let (mut backend, fallback_note) =
+        render::create_backend(probe, galaxies[active].stars.clone());
 
     let mut app = App::new(
         &cli,
-        model.anchors,
-        star_count,
+        galaxies,
+        active,
         backend.name(),
         fallback_note,
         truecolor_supported(),
     );
 
     if let Some(path) = cli.dump_frame.clone() {
-        return dump_frame(backend.as_mut(), &mut app, &pois, &path);
+        return dump_frame(backend.as_mut(), &mut app, &path);
     }
 
     // Panic hook SEBELUM init: panic backend tidak boleh merusak terminal.
@@ -67,13 +83,7 @@ fn main() -> Result<()> {
     }));
 
     let mut terminal = ratatui::init();
-    let result = run(
-        &mut terminal,
-        &mut app,
-        backend.as_mut(),
-        &pois,
-        cli.fps.clamp(5, 120),
-    );
+    let result = run(&mut terminal, &mut app, backend.as_mut(), cli.fps.clamp(5, 120));
     ratatui::restore();
     result
 }
@@ -82,7 +92,6 @@ fn run(
     terminal: &mut DefaultTerminal,
     app: &mut App,
     backend: &mut dyn SimBackend,
-    pois: &[poi::Poi],
     fps: u32,
 ) -> Result<()> {
     let budget = Duration::from_secs_f64(1.0 / fps as f64);
@@ -91,11 +100,20 @@ fn run(
         while event::poll(Duration::ZERO)? {
             // event lain (termasuk resize) tak perlu ditangani: dimensi dicek tiap frame
             if let Event::Key(k) = event::read()? {
-                app.handle_key(k, pois);
+                app.handle_key(k);
             }
         }
         if app.should_quit {
             return Ok(());
+        }
+
+        // Pindah galaksi: upload set bintang baru + backdrop baru.
+        if let Some(idx) = app.pending_galaxy.take() {
+            app.activate(idx);
+            backend.set_stars(&app.galaxy().stars);
+            if app.px_w >= 2 && app.px_h >= 2 {
+                app.backdrop = Starfield::generate(app.px_w, app.px_h, app.backdrop_seed());
+            }
         }
 
         let now = Instant::now();
@@ -106,14 +124,14 @@ fn run(
         let (pw, ph) = ui::layout::pixel_dims(areas.viewport);
 
         if pw >= 2 && ph >= 2 {
-            let resized = app.update(dt, pw, ph, pois);
+            let resized = app.update(dt, pw, ph);
             if resized {
                 backend.resize(pw, ph);
-                app.backdrop = Starfield::generate(pw, ph, app.seed);
+                app.backdrop = Starfield::generate(pw, ph, app.backdrop_seed());
             }
             let uniforms = app.uniforms();
             let rgba = backend.render(&uniforms)?;
-            terminal.draw(|f| ui::draw(f, app, rgba, pois))?;
+            terminal.draw(|f| ui::draw(f, app, rgba))?;
         } else {
             terminal.draw(|f| f.render_widget(ratatui::widgets::Clear, f.area()))?;
         }
@@ -126,16 +144,12 @@ fn run(
     }
 }
 
-/// Render satu frame deterministik 256×128 ke PPM — untuk uji paritas GPU/CPU.
-fn dump_frame(
-    backend: &mut dyn SimBackend,
-    app: &mut App,
-    pois: &[poi::Poi],
-    path: &std::path::Path,
-) -> Result<()> {
+/// Render satu frame deterministik 256×128 ke PPM — untuk uji paritas GPU/CPU
+/// per galaksi (pilih lewat --galaxy).
+fn dump_frame(backend: &mut dyn SimBackend, app: &mut App, path: &std::path::Path) -> Result<()> {
     let (w, h) = (256u32, 128u32);
     backend.resize(w, h);
-    app.update(0.0, w, h, pois);
+    app.update(0.0, w, h);
     let uniforms = app.uniforms();
     let rgba = backend.render(&uniforms)?;
 

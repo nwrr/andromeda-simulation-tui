@@ -58,6 +58,7 @@ pub struct GpuBackend {
     star_count: u32,
     // bergantung ukuran viewport (dibuat ulang di resize):
     bind_group: Option<wgpu::BindGroup>,
+    accum_buf: Option<wgpu::Buffer>,
     out_buf: Option<wgpu::Buffer>,
     staging_buf: Option<wgpu::Buffer>,
     w: u32,
@@ -152,12 +153,43 @@ impl GpuBackend {
             star_buf,
             star_count: stars.len() as u32,
             bind_group: None,
+            accum_buf: None,
             out_buf: None,
             staging_buf: None,
             w: 0,
             h: 0,
             out_vec: Vec::new(),
         })
+    }
+
+    /// Bangun ulang bind group dari buffer saat ini (dipanggil setelah resize
+    /// atau setelah buffer bintang dibuat ulang). No-op sebelum resize pertama.
+    fn rebuild_bind_group(&mut self) {
+        let (Some(accum_buf), Some(out_buf)) = (&self.accum_buf, &self.out_buf) else {
+            return;
+        };
+        self.bind_group = Some(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("galaxy-bg"),
+            layout: &self.bind_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: self.star_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: accum_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: out_buf.as_entire_binding(),
+                },
+            ],
+        }));
     }
 }
 
@@ -192,31 +224,29 @@ impl SimBackend for GpuBackend {
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        self.bind_group = Some(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("galaxy-bg"),
-            layout: &self.bind_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: self.uniform_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: self.star_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: accum_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: out_buf.as_entire_binding(),
-                },
-            ],
-        }));
+        self.accum_buf = Some(accum_buf);
         self.out_buf = Some(out_buf);
         self.staging_buf = Some(staging_buf);
         self.out_vec = vec![0; (px * 4) as usize];
+        self.rebuild_bind_group();
+    }
+
+    fn set_stars(&mut self, stars: &[StarGpu]) {
+        let bytes: &[u8] = bytemuck::cast_slice(stars);
+        self.star_count = stars.len() as u32;
+        if bytes.len() as u64 == self.star_buf.size() {
+            // jumlah bintang sama antar galaksi -> cukup tulis ulang isinya
+            self.queue.write_buffer(&self.star_buf, 0, bytes);
+        } else {
+            self.star_buf = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("stars"),
+                size: bytes.len() as u64,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            self.queue.write_buffer(&self.star_buf, 0, bytes);
+            self.rebuild_bind_group();
+        }
     }
 
     fn render(&mut self, u: &Uniforms) -> anyhow::Result<&[u8]> {

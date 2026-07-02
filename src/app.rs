@@ -3,8 +3,9 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 use crate::camera::{self, CAM_TAU, Camera};
 use crate::cli::Cli;
+use crate::galaxy::GalaxySpec;
 use crate::galaxy::model::{
-    DUST_BASE, DUST_STRENGTH, L_REF, MYR_PER_SEC, N_REF, PATTERN_OMEGA, Uniforms,
+    DUST_BASE, DUST_STRENGTH, L_REF, MYR_PER_SEC, N_REF, StarGpu, Uniforms,
 };
 use crate::i18n::Lang;
 use crate::poi::Poi;
@@ -28,6 +29,15 @@ pub enum FocusState {
     Returning,
 }
 
+/// Satu galaksi siap-tampil: spec + hasil generator + katalog POI-nya.
+pub struct GalaxyState {
+    pub spec: GalaxySpec,
+    pub anchors: [Vec3; 3],
+    pub pois: Vec<Poi>,
+    /// Disimpan di CPU agar bisa di-upload ulang ke backend saat pindah galaksi.
+    pub stars: Vec<StarGpu>,
+}
+
 pub struct App {
     pub should_quit: bool,
     pub paused: bool,
@@ -44,8 +54,10 @@ pub struct App {
     pub backend_label: String,
     pub fallback_note: Option<String>,
     pub truecolor: bool,
-    pub star_count: u32,
-    pub anchors: [Vec3; 3],
+    pub galaxies: Vec<GalaxyState>,
+    pub active: usize,
+    /// Permintaan pindah galaksi; dieksekusi loop utama (butuh akses backend).
+    pub pending_galaxy: Option<usize>,
     pub seed: u64,
     pub backdrop: Starfield,
     pub px_w: u32,
@@ -56,19 +68,25 @@ pub struct App {
 impl App {
     pub fn new(
         cli: &Cli,
-        anchors: [Vec3; 3],
-        star_count: u32,
+        galaxies: Vec<GalaxyState>,
+        active: usize,
         backend_label: String,
         fallback_note: Option<String>,
         truecolor: bool,
     ) -> Self {
+        let v = galaxies[active].spec.view;
         Self {
             should_quit: false,
             paused: cli.paused,
             speed: 1.0,
             sim_time: 0.0,
             lang: cli.lang.into(),
-            camera: Camera::new(cli.cell_aspect),
+            camera: Camera::new(
+                cli.cell_aspect,
+                v.inclination_deg,
+                v.position_angle_deg,
+                v.span_kpc,
+            ),
             ui_focus: UiFocus::Sidebar,
             selected: 0,
             focus: FocusState::Free,
@@ -78,8 +96,9 @@ impl App {
             backend_label,
             fallback_note,
             truecolor,
-            star_count,
-            anchors,
+            galaxies,
+            active,
+            pending_galaxy: None,
             seed: cli.seed,
             backdrop: Starfield::empty(),
             px_w: 0,
@@ -88,17 +107,47 @@ impl App {
         }
     }
 
+    pub fn galaxy(&self) -> &GalaxyState {
+        &self.galaxies[self.active]
+    }
+
+    pub fn active_pois(&self) -> &[Poi] {
+        &self.galaxies[self.active].pois
+    }
+
+    /// Aktifkan galaksi `idx`: reset seleksi/fokus, kamera baru sesuai
+    /// sudut pandang galaksi tsb (zoom overview dihitung ulang frame berikutnya).
+    pub fn activate(&mut self, idx: usize) {
+        self.active = idx.min(self.galaxies.len().saturating_sub(1));
+        self.selected = 0;
+        self.focus = FocusState::Free;
+        let v = self.galaxies[self.active].spec.view;
+        self.camera = Camera::new(
+            self.camera.cell_aspect,
+            v.inclination_deg,
+            v.position_angle_deg,
+            v.span_kpc,
+        );
+        self.zoom_initialized = false;
+    }
+
+    /// Seed taburan bintang latar — divariasikan per galaksi.
+    pub fn backdrop_seed(&self) -> u64 {
+        self.seed ^ ((self.active as u64) << 32)
+    }
+
     /// Majukan simulasi + animasi kamera. Mengembalikan true bila dimensi
     /// piksel viewport berubah (pemanggil harus me-resize backend & backdrop).
-    pub fn update(&mut self, dt: f32, pw: u32, ph: u32, pois: &[Poi]) -> bool {
+    pub fn update(&mut self, dt: f32, pw: u32, ph: u32) -> bool {
         let resized = pw != self.px_w || ph != self.px_h;
         if resized {
             self.px_w = pw;
             self.px_h = ph;
-            if !self.zoom_initialized {
-                self.camera.zoom = Camera::overview_zoom(pw as f32);
-                self.zoom_initialized = true;
-            }
+        }
+        // juga dijalankan setelah pindah galaksi (activate mereset flag ini)
+        if !self.zoom_initialized && pw >= 2 {
+            self.camera.zoom = self.camera.overview_zoom(pw as f32);
+            self.zoom_initialized = true;
         }
         if !self.paused {
             self.sim_time += (dt * MYR_PER_SEC * self.speed) as f64;
@@ -110,38 +159,57 @@ impl App {
         if dt > 0.0 {
             self.fps_ema = 0.92 * self.fps_ema + 0.08 * (1.0 / dt).min(240.0);
         }
-        self.tick_camera(dt, pois);
+        self.tick_camera(dt);
         resized
     }
 
     fn overview_zoom(&self) -> f32 {
-        Camera::overview_zoom(self.px_w.max(2) as f32)
+        self.camera.overview_zoom(self.px_w.max(2) as f32)
     }
 
-    fn poi_view_target(&self, poi: &Poi) -> Vec2 {
-        self.camera
-            .view_plane(poi.world_pos(self.sim_time as f32, &self.anchors))
+    /// (lead, aktual) di view-plane. `lead` = posisi POI CAM_TAU detik nyata ke
+    /// depan: approach eksponensial terhadap target bergerak menyisakan lag
+    /// tunak v·τ — mengejar lead membuat kamera terpusat pada posisi aktual.
+    fn poi_view_targets(&self, p: &Poi) -> (Vec2, Vec2) {
+        let lookahead_myr = if self.paused {
+            0.0
+        } else {
+            MYR_PER_SEC * self.speed * CAM_TAU
+        };
+        let g = &self.galaxies[self.active];
+        let t = self.sim_time as f32;
+        let at = |t_myr: f32| {
+            self.camera
+                .view_plane(p.world_pos(t_myr, g.spec.phys.pattern_omega, &g.anchors))
+        };
+        (at(t + lookahead_myr), at(t))
     }
 
-    fn tick_camera(&mut self, dt: f32, pois: &[Poi]) {
-        let (target_center, target_zoom, animating) = match self.focus {
+    fn tick_camera(&mut self, dt: f32) {
+        let (target_lead, target_actual, target_zoom, animating) = match self.focus {
             FocusState::Free => return,
             FocusState::Animating { poi } | FocusState::Following { poi } => {
-                let Some(p) = pois.get(poi) else {
-                    self.focus = FocusState::Free;
-                    return;
-                };
-                (
-                    self.poi_view_target(p),
-                    p.zoom_factor * self.overview_zoom(),
-                    matches!(self.focus, FocusState::Animating { .. }),
-                )
+                match self.active_pois().get(poi) {
+                    Some(p) => {
+                        let (lead, actual) = self.poi_view_targets(p);
+                        (
+                            lead,
+                            actual,
+                            p.zoom_factor * self.overview_zoom(),
+                            matches!(self.focus, FocusState::Animating { .. }),
+                        )
+                    }
+                    None => {
+                        self.focus = FocusState::Free;
+                        return;
+                    }
+                }
             }
-            FocusState::Returning => (Vec2::ZERO, self.overview_zoom(), true),
+            FocusState::Returning => (Vec2::ZERO, Vec2::ZERO, self.overview_zoom(), true),
         };
 
         self.camera.view_center =
-            camera::approach_v2(self.camera.view_center, target_center, dt, CAM_TAU);
+            camera::approach_v2(self.camera.view_center, target_lead, dt, CAM_TAU);
         // saat Following, zoom sepenuhnya milik user; hanya animasi yang menyetel zoom
         if animating {
             self.camera.zoom =
@@ -149,9 +217,11 @@ impl App {
         }
 
         if animating {
-            let err_px = (self.camera.view_center - target_center).length() * self.camera.zoom;
+            // konvergensi diukur terhadap posisi AKTUAL (bukan lead) — di keadaan
+            // tunak kamera memusat pada posisi aktual objek yang bergerak
+            let err_px = (self.camera.view_center - target_actual).length() * self.camera.zoom;
             let zoom_err = (self.camera.zoom / target_zoom).ln().abs();
-            if err_px < 0.5 && zoom_err < 0.01 {
+            if err_px < 1.5 && zoom_err < 0.01 {
                 self.focus = match self.focus {
                     FocusState::Animating { poi } => FocusState::Following { poi },
                     _ => FocusState::Free,
@@ -169,16 +239,18 @@ impl App {
     }
 
     pub fn uniforms(&self) -> Uniforms {
+        let g = &self.galaxies[self.active];
+        let star_count = g.stars.len() as u32;
         let z0 = self.overview_zoom();
         let zr = (self.camera.zoom / z0).max(0.01);
         // kompensasi: bintang menyebar saat zoom (∝zoom^-2) & jumlah bintang != acuan
-        let n_scale = N_REF / self.star_count.max(1) as f32;
+        let n_scale = N_REF / star_count.max(1) as f32;
         let exposure = 1.2 * self.exposure_user * zr.powf(1.5).min(64.0) * n_scale;
         let dust_scale = (zr * zr).min(9.0) * n_scale;
-        let a = &self.anchors;
+        let a = &g.anchors;
         Uniforms {
             time_myr: self.sim_time as f32,
-            pattern_omega: PATTERN_OMEGA,
+            pattern_omega: g.spec.phys.pattern_omega,
             zoom: self.camera.zoom,
             exposure,
             view_center: self.camera.view_center.to_array(),
@@ -196,13 +268,13 @@ impl App {
                 [a[1].x, a[1].y, a[1].z, 0.0],
                 [a[2].x, a[2].y, a[2].z, 0.0],
             ],
-            star_count: self.star_count,
+            star_count,
             tonemap_denom: (exposure * L_REF).asinh(),
             _pad: [0; 2],
         }
     }
 
-    pub fn handle_key(&mut self, key: KeyEvent, pois: &[Poi]) {
+    pub fn handle_key(&mut self, key: KeyEvent) {
         if key.kind != KeyEventKind::Press {
             return;
         }
@@ -213,10 +285,15 @@ impl App {
             }
             KeyCode::Char(' ') => self.paused = !self.paused,
             KeyCode::Char('+') | KeyCode::Char('=') => self.speed = (self.speed * 2.0).min(64.0),
-            KeyCode::Char('-') | KeyCode::Char('_') => self.speed = (self.speed * 0.5).max(0.25),
+            KeyCode::Char('-') | KeyCode::Char('_') => self.speed = (self.speed * 0.5).max(0.0625),
             KeyCode::Char(',') if self.paused => self.sim_time -= 5.0,
             KeyCode::Char('.') if self.paused => self.sim_time += 5.0,
             KeyCode::Char('l') | KeyCode::Char('L') => self.lang = self.lang.toggle(),
+            KeyCode::Char('g') | KeyCode::Char('G') => {
+                if self.galaxies.len() > 1 {
+                    self.pending_galaxy = Some((self.active + 1) % self.galaxies.len());
+                }
+            }
             KeyCode::Char('?') => self.help = !self.help,
             KeyCode::Char('[') => self.exposure_user = (self.exposure_user / 1.25).max(0.1),
             KeyCode::Char(']') => self.exposure_user = (self.exposure_user * 1.25).min(16.0),
@@ -235,9 +312,10 @@ impl App {
                 };
             }
             KeyCode::Enter => {
-                if !pois.is_empty() {
+                let len = self.active_pois().len();
+                if len > 0 {
                     self.focus = FocusState::Animating {
-                        poi: self.selected.min(pois.len() - 1),
+                        poi: self.selected.min(len - 1),
                     };
                 }
             }
@@ -249,7 +327,8 @@ impl App {
             },
             KeyCode::Down | KeyCode::Char('j') => match self.ui_focus {
                 UiFocus::Sidebar => {
-                    self.selected = (self.selected + 1).min(pois.len().saturating_sub(1));
+                    self.selected =
+                        (self.selected + 1).min(self.active_pois().len().saturating_sub(1));
                 }
                 UiFocus::Viewport => self.pan(0.0, 1.0),
             },

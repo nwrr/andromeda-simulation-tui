@@ -2,21 +2,9 @@ use glam::Vec3;
 
 /// Konversi km/s -> kpc/Myr.
 pub const KMS_TO_KPC_PER_MYR: f32 = 0.001_022_71;
-/// Kecepatan rotasi datar Andromeda (~250 km/s) dalam kpc/Myr.
-pub const V_FLAT: f32 = 250.0 * KMS_TO_KPC_PER_MYR;
-/// Skala radius transisi kurva rotasi (solid-body -> datar).
-pub const R_CORE: f32 = 4.0;
-/// Puntiran orientasi elips per kpc — membentuk pola spiral/cincin.
-pub const TWIST_RAD_PER_KPC: f32 = 9.0 * core::f32::consts::PI / 180.0;
-/// Presesi lambat pola spiral (rad/Myr), hanya untuk bintang anchor inti.
-pub const PATTERN_OMEGA: f32 = 0.0025;
-/// Skala radial disk eksponensial (kpc).
-pub const R_D: f32 = 5.0;
-/// Batas radial disk (kpc).
-pub const DISK_R_MIN: f32 = 0.4;
-pub const DISK_R_MAX: f32 = 22.0;
 /// Laju simulasi default: Myr per detik nyata (dikali multiplier).
-pub const MYR_PER_SEC: f32 = 15.0;
+/// Dipilih pelan agar orbit sub-objek nyaman diamati saat kamera fokus.
+pub const MYR_PER_SEC: f32 = 1.5;
 /// Batas atas weight per bintang; menjaga budget overflow akumulasi u32:
 /// weight(16) * warna(255) * ~2e5 bintang/piksel ≈ 8e8 < 2^32.
 pub const MAX_WEIGHT: u32 = 16;
@@ -52,7 +40,7 @@ pub struct StarGpu {
     pub z: f32,
     /// Packed: R | G<<8 | B<<16 | weight<<24 (weight 1..=MAX_WEIGHT).
     pub color: u32,
-    /// bit 0..1: indeks anchor (0=inti M31, 1=M32, 2=M110); bit 2: debu.
+    /// bit 0..1: indeks anchor (0=inti, 1=satelit-1, 2=satelit-2); bit 2: debu.
     pub flags: u32,
 }
 
@@ -67,11 +55,13 @@ impl StarGpu {
     }
 }
 
+/// Indeks anchor per bintang; arti satelit bergantung galaksi
+/// (M31: M32/M110 — Bimasakti: LMC/SMC).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AnchorId {
     Core = 0,
-    M32 = 1,
-    M110 = 2,
+    Sat1 = 1,
+    Sat2 = 2,
 }
 
 /// Parameter orbit density-wave; posisi = fungsi murni waktu (lihat orbit.rs).
@@ -89,14 +79,21 @@ pub struct OrbitParams {
 /// Objek yang parameter orbitnya dicatat saat generate agar POI bisa mengikutinya.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PoiOrbitKey {
+    // Andromeda
     Ngc206,
     MayallII,
     Pa99N2,
+    // Bimasakti
+    Sun,
+    OrionNebula,
+    OmegaCen,
+    /// 30 Doradus (Nebula Tarantula) — knot HII di LMC.
+    Tarantula,
 }
 
 pub struct GalaxyModel {
     pub stars: Vec<StarGpu>,
-    /// Posisi pusat: [inti M31, M32, M110] (kpc, statis — periode orbit nyata ~Gyr).
+    /// Posisi pusat: [inti, satelit-1, satelit-2] (kpc, statis — periode orbit nyata ~Gyr).
     pub anchors: [Vec3; 3],
     pub poi_orbits: Vec<(PoiOrbitKey, OrbitParams)>,
 }

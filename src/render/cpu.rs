@@ -72,6 +72,10 @@ impl SimBackend for CpuBackend {
         self.out = vec![0; (w * h * 4) as usize];
     }
 
+    fn set_stars(&mut self, stars: &[StarGpu]) {
+        self.stars = stars.to_vec();
+    }
+
     fn render(&mut self, u: &Uniforms) -> anyhow::Result<&[u8]> {
         let (w, h) = (self.w as usize, self.h as usize);
         anyhow::ensure!(w > 0 && h > 0, "render sebelum resize");
@@ -119,5 +123,48 @@ impl SimBackend for CpuBackend {
             });
 
         Ok(&self.out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::galaxy::{generate, spec::spec, GalaxyKind};
+
+    /// Pindah galaksi: set_stars mengganti isi buffer dan render tetap valid.
+    #[test]
+    fn set_stars_switches_galaxy() {
+        let mw = spec(GalaxyKind::MilkyWay);
+        let m31 = spec(GalaxyKind::Andromeda);
+        let stars_mw = generate(&mw, 31, 2_000).stars;
+        let stars_m31 = generate(&m31, 31, 3_000).stars;
+
+        let mut b = CpuBackend::new(stars_mw);
+        b.resize(32, 16);
+        let u = Uniforms {
+            time_myr: 0.0,
+            pattern_omega: mw.phys.pattern_omega,
+            zoom: 1.0,
+            exposure: 1.0,
+            view_center: [0.0, 0.0],
+            screen: [32.0, 16.0],
+            incl_cs: [1.0, 0.0],
+            pa_cs: [1.0, 0.0],
+            dust_k: [0.1, 0.1, 0.1, 1.0],
+            anchors: [[0.0; 4]; 3],
+            star_count: 2_000,
+            tonemap_denom: 1.0,
+            _pad: [0; 2],
+        };
+        let f1 = b.render(&u).unwrap().to_vec();
+        assert_eq!(f1.len(), 32 * 16 * 4);
+
+        b.set_stars(&stars_m31);
+        let mut u2 = u;
+        u2.star_count = 3_000;
+        let f2 = b.render(&u2).unwrap().to_vec();
+        assert_eq!(f2.len(), 32 * 16 * 4);
+        // galaksi berbeda -> gambar berbeda
+        assert_ne!(f1, f2);
     }
 }

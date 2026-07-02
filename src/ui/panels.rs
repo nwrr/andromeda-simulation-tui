@@ -34,7 +34,7 @@ pub fn draw_list(f: &mut Frame, area: Rect, app: &App, pois: &[Poi]) {
             let follow = if focused_idx == Some(i) { "◉ " } else { "  " };
             ListItem::new(Line::from(vec![
                 Span::styled(follow, Style::default().fg(Color::Yellow)),
-                Span::raw(p.name),
+                Span::raw(p.name.get(app.lang)),
                 Span::styled(
                     format!("  {}", kind_name(p.kind).get(app.lang)),
                     Style::default().fg(DIM),
@@ -75,7 +75,7 @@ pub fn draw_info(f: &mut Frame, area: Rect, app: &App, pois: &[Poi]) {
 
     let mut lines = vec![
         Line::from(Span::styled(
-            p.name,
+            p.name.get(lang),
             Style::default()
                 .add_modifier(Modifier::BOLD)
                 .fg(Color::White),
@@ -94,6 +94,17 @@ pub fn draw_info(f: &mut Frame, area: Rect, app: &App, pois: &[Poi]) {
         p.facts.description.get(lang),
         Style::default().fg(Color::Rgb(200, 200, 210)),
     )));
+    if !p.subs.is_empty() {
+        let names: Vec<&str> = p.subs.iter().map(|s| s.name.get(lang)).collect();
+        lines.push(Line::raw(""));
+        lines.push(Line::from(vec![
+            Span::styled(
+                format!("{}: ", t::F_SUBS.get(lang)),
+                Style::default().fg(ACCENT),
+            ),
+            Span::styled(names.join(" · "), Style::default().fg(DIM)),
+        ]));
+    }
 
     let para = Paragraph::new(lines)
         .wrap(Wrap { trim: true })
@@ -119,6 +130,10 @@ pub fn draw_status(f: &mut Frame, area: Rect, app: &App, pois: &[Poi]) {
             format!(" {state} "),
             Style::default().fg(Color::Black).bg(state_color),
         ),
+        Span::styled(
+            format!(" {} ", app.galaxy().spec.name.get(lang)),
+            Style::default().fg(Color::Black).bg(ACCENT),
+        ),
         Span::raw(format!(" t={:>7.0} Myr  ×{:<4}", app.sim_time, app.speed)),
         Span::styled(
             format!(" {} ", app.backend_label),
@@ -134,7 +149,7 @@ pub fn draw_status(f: &mut Frame, area: Rect, app: &App, pois: &[Poi]) {
     ];
     if let Some(p) = app.focused_poi().and_then(|i| pois.get(i)) {
         spans.push(Span::styled(
-            format!("  ◉ {} {}", t::FOLLOWING.get(lang), p.name),
+            format!("  ◉ {} {}", t::FOLLOWING.get(lang), p.name.get(lang)),
             Style::default().fg(Color::Yellow),
         ));
     }
@@ -181,8 +196,8 @@ pub fn draw_help(f: &mut Frame, app: &App) {
     lines.push(Line::from(Span::styled(
         format!(
             "  {} — {} ★",
-            crate::i18n::t::TITLE.get(lang),
-            app.star_count
+            app.galaxy().spec.name.get(lang),
+            app.galaxy().stars.len()
         ),
         Style::default().fg(DIM).add_modifier(Modifier::ITALIC),
     )));

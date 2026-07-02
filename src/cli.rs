@@ -1,5 +1,6 @@
 use clap::{Parser, ValueEnum};
 
+use crate::galaxy::GalaxyKind;
 use crate::i18n::Lang;
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
@@ -17,10 +18,29 @@ impl From<LangArg> for Lang {
     }
 }
 
-/// Simulasi galaksi Andromeda di terminal (GPU compute + fallback CPU).
+#[derive(Clone, Copy, Debug, ValueEnum)]
+pub enum GalaxyArg {
+    MilkyWay,
+    Andromeda,
+}
+
+impl From<GalaxyArg> for GalaxyKind {
+    fn from(v: GalaxyArg) -> Self {
+        match v {
+            GalaxyArg::MilkyWay => GalaxyKind::MilkyWay,
+            GalaxyArg::Andromeda => GalaxyKind::Andromeda,
+        }
+    }
+}
+
+/// Simulasi multi-galaksi di terminal (GPU compute + fallback CPU).
 #[derive(Parser, Debug, Clone)]
 #[command(name = "galaxy-simulation-terminal", version, about)]
 pub struct Cli {
+    /// Galaksi awal (tombol `g` berpindah saat berjalan)
+    #[arg(long, value_enum, default_value_t = GalaxyArg::MilkyWay)]
+    pub galaxy: GalaxyArg,
+
     /// Paksa backend CPU (rayon) meski GPU tersedia
     #[arg(long)]
     pub cpu: bool,

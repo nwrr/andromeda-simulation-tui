@@ -116,13 +116,13 @@ impl Starfield {
     }
 }
 
-/// Marker POI yang digambar di atas medan piksel.
+/// Marker POI/sub-objek yang digambar di atas medan piksel.
 pub struct Marker {
     pub px: f32,
     pub py: f32,
     pub glyph: char,
     pub label: String,
-    pub emphasized: bool,
+    pub color: Color,
 }
 
 /// Renderer half-block: tiap sel terminal `▀` = 2 piksel vertikal
@@ -175,19 +175,14 @@ impl Widget for PixelWidget<'_> {
             if cx >= area.width as u32 || cy >= area.height as u32 {
                 continue;
             }
-            let color = if m.emphasized {
-                Color::Rgb(255, 235, 130)
-            } else {
-                Color::Rgb(160, 170, 190)
-            };
             let cell = &mut buf[(area.x + cx as u16, area.y + cy as u16)];
             cell.set_char(m.glyph);
-            cell.set_fg(color);
+            cell.set_fg(m.color);
             // label di kanan marker, potong bila keluar area
             for (lx, ch) in (cx as u16 + 2..area.width).zip(m.label.chars()) {
                 let cell = &mut buf[(area.x + lx, area.y + cy as u16)];
                 cell.set_char(ch);
-                cell.set_fg(color);
+                cell.set_fg(m.color);
             }
         }
     }

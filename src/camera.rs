@@ -1,17 +1,12 @@
 use glam::{Vec2, Vec3};
 
-/// Kemiringan disk Andromeda terhadap garis pandang (foto referensi ~77°).
-pub const INCLINATION_DEG: f32 = 77.0;
-/// Sudut posisi sumbu mayor di layar; negatif = kiri-bawah → kanan-atas (y layar ke bawah).
-pub const POSITION_ANGLE_DEG: f32 = -38.0;
-/// Lebar dunia (kpc) yang dimuat viewport pada zoom overview.
-pub const OVERVIEW_SPAN_KPC: f32 = 56.0;
 /// Konstanta waktu animasi kamera (detik).
 pub const CAM_TAU: f32 = 0.35;
 
 /// Kamera ortografik (benar untuk objek sejauh galaksi — tanpa perspektif).
 /// `view_center` hidup di koordinat view-plane (setelah rotasi inklinasi+PA,
 /// sebelum zoom), sehingga mengikuti POI = memproyeksikan posisinya saja.
+/// Inklinasi/PA/span datang dari `GalaxyView` galaksi aktif.
 #[derive(Clone, Copy, Debug)]
 pub struct Camera {
     pub view_center: Vec2,
@@ -20,18 +15,21 @@ pub struct Camera {
     pub incl_cs: Vec2,
     pub pa_cs: Vec2,
     pub cell_aspect: f32,
+    /// Lebar dunia (kpc) yang dimuat viewport pada zoom overview.
+    pub span_kpc: f32,
 }
 
 impl Camera {
-    pub fn new(cell_aspect: f32) -> Self {
-        let i = INCLINATION_DEG.to_radians();
-        let p = POSITION_ANGLE_DEG.to_radians();
+    pub fn new(cell_aspect: f32, incl_deg: f32, pa_deg: f32, span_kpc: f32) -> Self {
+        let i = incl_deg.to_radians();
+        let p = pa_deg.to_radians();
         Self {
             view_center: Vec2::ZERO,
             zoom: 4.0,
             incl_cs: Vec2::new(i.cos(), i.sin()),
             pa_cs: Vec2::new(p.cos(), p.sin()),
             cell_aspect,
+            span_kpc,
         }
     }
 
@@ -58,8 +56,8 @@ impl Camera {
         self.to_pixel(self.view_plane(w), screen)
     }
 
-    pub fn overview_zoom(screen_w: f32) -> f32 {
-        (screen_w / OVERVIEW_SPAN_KPC).max(0.1)
+    pub fn overview_zoom(&self, screen_w: f32) -> f32 {
+        (screen_w / self.span_kpc).max(0.1)
     }
 
     /// Geser kamera sejauh (dx, dy) piksel layar.
@@ -87,7 +85,7 @@ mod tests {
 
     #[test]
     fn projection_round_trip_pan() {
-        let mut cam = Camera::new(1.0);
+        let mut cam = Camera::new(1.0, 77.0, -38.0, 56.0);
         cam.zoom = 5.0;
         let screen = Vec2::new(200.0, 100.0);
         let w = Vec3::new(3.0, -2.0, 0.7);
@@ -100,7 +98,7 @@ mod tests {
 
     #[test]
     fn cell_aspect_only_affects_y() {
-        let mut cam = Camera::new(1.0);
+        let mut cam = Camera::new(1.0, 77.0, -38.0, 56.0);
         cam.zoom = 5.0;
         let screen = Vec2::new(200.0, 100.0);
         let w = Vec3::new(4.0, 5.0, -1.0);

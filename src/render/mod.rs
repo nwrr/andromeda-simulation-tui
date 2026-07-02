@@ -4,14 +4,16 @@ pub mod tonemap;
 
 use crate::galaxy::model::{StarGpu, Uniforms};
 
-/// Batas backend simulasi. Buffer bintang statis setelah konstruksi; input per
-/// frame hanya `Uniforms` (+ ukuran via `resize`). GPU dan CPU harus
-/// menghasilkan gambar identik (± pembulatan float).
+/// Batas backend simulasi. Buffer bintang hanya berubah lewat `set_stars`
+/// (ganti galaksi); input per frame hanya `Uniforms` (+ ukuran via `resize`).
+/// GPU dan CPU harus menghasilkan gambar identik (± pembulatan float).
 pub trait SimBackend {
     /// Label untuk status bar, mis. "GPU: NVIDIA ... (Vulkan)".
     fn name(&self) -> String;
     /// Buat ulang buffer piksel; wajib dipanggil sebelum render pertama.
     fn resize(&mut self, w: u32, h: u32);
+    /// Ganti seluruh isi buffer bintang (perpindahan galaksi).
+    fn set_stars(&mut self, stars: &[StarGpu]);
     /// Render satu frame -> RGBA8 (panjang w*h*4).
     fn render(&mut self, uniforms: &Uniforms) -> anyhow::Result<&[u8]>;
 }

@@ -50,7 +50,6 @@ macro_rules! lstr {
 pub mod t {
     use super::LStr;
 
-    lstr!(TITLE, "Andromeda (M31)", "Andromeda (M31)");
     lstr!(OBJECTS, "Objects", "Objek");
     lstr!(INFO, "Info", "Info");
     lstr!(HELP_TITLE, "Help", "Bantuan");
@@ -61,18 +60,22 @@ pub mod t {
     lstr!(F_MASS, "Mass", "Massa");
     lstr!(F_DISTANCE, "Distance", "Jarak");
     lstr!(F_DISCOVERY, "Discovery", "Penemuan");
+    lstr!(F_SUBS, "Sub-objects", "Sub-objek");
 
     lstr!(K_SMBH, "Supermassive black hole", "Lubang hitam supermasif");
+    lstr!(K_STAR, "Star (home system)", "Bintang (tata surya kita)");
     lstr!(K_STAR_CLOUD, "Star cloud", "Awan bintang");
+    lstr!(K_NEBULA, "Star-forming nebula", "Nebula pembentukan bintang");
     lstr!(K_GLOBULAR, "Globular cluster", "Gugus bola");
     lstr!(K_SATELLITE, "Satellite galaxy", "Galaksi satelit");
     lstr!(K_EXOPLANET, "Exoplanet candidate", "Kandidat eksoplanet");
     lstr!(K_RING, "Star-forming ring", "Cincin pembentukan bintang");
+    lstr!(K_BAR, "Galactic bar", "Batang galaksi");
 
     lstr!(
         HINTS,
-        "?:help  Tab:pane  Enter:focus  Esc:overview  Space:pause  q:quit",
-        "?:bantuan  Tab:panel  Enter:fokus  Esc:ikhtisar  Spasi:jeda  q:keluar"
+        "?:help  g:galaxy  Tab:pane  Enter:focus  Esc:overview  Space:pause  q:quit",
+        "?:bantuan  g:galaksi  Tab:panel  Enter:fokus  Esc:ikhtisar  Spasi:jeda  q:keluar"
     );
     lstr!(
         NO_TRUECOLOR,
@@ -137,6 +140,10 @@ pub mod t {
         (
             LStr::new("Esc", "Esc"),
             LStr::new("release focus / close help", "lepas fokus / tutup bantuan"),
+        ),
+        (
+            LStr::new("g", "g"),
+            LStr::new("next galaxy", "galaksi berikutnya"),
         ),
         (
             LStr::new("l", "l"),
